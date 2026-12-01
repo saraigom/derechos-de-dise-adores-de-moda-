@@ -72,9 +72,15 @@ async function modelChain() {
   const preferred = (process.env.OPENROUTER_MODEL || "").trim();
   const live = await liveFreeModels();
 
-  const chain = [preferred, ...PREFERRED_FREE_MODELS, ...live].filter(
-    (model) => typeof model === "string" && model.length > 0,
-  );
+  // Si el catálogo respondió, se ignora un modelo configurado que ya no exista
+  // (por ejemplo, uno gratuito que OpenRouter retiró).
+  const preferredIsUsable = preferred.length > 0 && (live.length === 0 || live.includes(preferred));
+
+  const chain = [
+    preferredIsUsable ? preferred : "",
+    ...PREFERRED_FREE_MODELS,
+    ...live,
+  ].filter((model) => typeof model === "string" && model.length > 0);
 
   return [...new Set(chain)].slice(0, MAX_ATTEMPTS);
 }
