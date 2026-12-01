@@ -19,9 +19,13 @@ const PREFERRED_FREE_MODELS = [
   "nvidia/nemotron-3.5-lightning:free",
 ];
 
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 4;
 const MAX_QUESTION_LENGTH = 2000;
 const CATALOG_TTL_MS = 60 * 60 * 1000;
+// Un modelo gratuito puede quedarse "pensando" sin enviar nada: se corta el
+// intento para pasar al siguiente antes de que Vercel mate la función.
+const ATTEMPT_TIMEOUT_MS = 18000;
+const TOTAL_BUDGET_MS = 45000;
 
 // Caché del catálogo de modelos gratuitos. Vive en el módulo, así que se
 // reutiliza entre peticiones mientras la función siga "caliente" en Vercel.
@@ -178,14 +182,20 @@ export async function POST(request) {
 
       let answered = false;
       let authFailed = false;
+      const startedAt = Date.now();
 
       try {
         for (const model of await modelChain()) {
+          if (Date.now() - startedAt > TOTAL_BUDGET_MS) break;
+
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
           let upstream;
 
           try {
             upstream = await fetch(OPENROUTER_URL, {
               method: "POST",
+              signal: controller.signal,
               headers: {
                 Authorization: `Bearer ${apiKey}`,
                 "Content-Type": "application/json",
@@ -203,12 +213,14 @@ export async function POST(request) {
               }),
             });
           } catch (error) {
-            console.error("Fallo al contactar OpenRouter:", model, error);
+            clearTimeout(timer);
+            console.error("Fallo al contactar OpenRouter:", model, error?.name);
             continue;
           }
 
           if (!upstream.ok || !upstream.body) {
             const detail = await upstream.text().catch(() => "");
+            clearTimeout(timer);
             console.error(
               "OpenRouter respondió con error:",
               model,
@@ -266,7 +278,14 @@ export async function POST(request) {
               }
             }
           } catch (error) {
-            console.error("Se cortó el streaming:", model, error);
+            console.error("Se cortó el streaming:", model, error?.name);
+          } finally {
+            clearTimeout(timer);
+            try {
+              await reader.cancel();
+            } catch {
+              // El flujo ya estaba cerrado.
+            }
           }
 
           if (gotText) {
