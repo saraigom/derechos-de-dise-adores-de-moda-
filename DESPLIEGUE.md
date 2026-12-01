@@ -27,12 +27,54 @@ de entorno con la API key.
 ## 2. Crear la API key de OpenRouter (gratis)
 
 1. Entra a <https://openrouter.ai> y crea una cuenta.
-2. Ve a <https://openrouter.ai/keys> → **Create Key**.
-3. Copia la clave (`sk-or-v1-...`). No la pegues en GitHub ni en el chat.
+2. Ve a <https://openrouter.ai/settings/keys> → **Create Key**.
+3. En **Expiration** elige **No expiration**: así la clave no vence nunca.
+4. Copia la clave (`sk-or-v1-...`). No la pegues en GitHub ni en el chat.
 
-> Los modelos gratuitos tienen límites de uso. Si uno falla, cambia
-> `OPENROUTER_MODEL` por otro modelo con etiqueta `:free` disponible en
+> Los modelos gratuitos tienen límites de uso. Si uno falla, la app cambia
+> sola al siguiente modelo gratuito disponible en
 > <https://openrouter.ai/models?max_price=0>.
+
+---
+
+## 2.1 Cuánto dura la clave y cuántas consultas hay al día
+
+**La clave se puede hacer eterna, el cupo gratuito no.** Esto es lo que hay:
+
+| Cosa | Límite real |
+| --- | --- |
+| Duración de la clave | Infinita si al crearla eliges **No expiration**. |
+| Consultas gratis al día | **50** por cuenta (si nunca has comprado créditos). |
+| Consultas por minuto | **20**. |
+| Cuándo se renueva | Cada día a las **00:00 UTC = 7:00 p. m. hora de Colombia**. |
+
+Es decir: el cupo **no se acaba para siempre, se recarga todos los días**. Si se
+agota, la app avisa con la hora exacta en que vuelve a estar disponible.
+
+Cómo se ahorra cupo (ya implementado):
+
+- La app **recuerda el último modelo que funcionó** y lo usa primero: una
+  consulta normal gasta **1** de las 50, no 4.
+- Los modelos que fallan se **descartan durante una hora**, para no gastar cupo
+  reintentando modelos caídos.
+- Antes de llamar al modelo se consulta el cupo restante y, si ya se agotó, se
+  responde de inmediato con la hora de renovación (sin gastar una petición).
+
+Cómo tener muchas más consultas:
+
+1. **Una compra única de US$10** en <https://openrouter.ai/settings/credits>:
+   el cupo gratuito diario sube de 50 a **1.000 consultas** y los créditos no
+   vencen. Es la opción más simple.
+2. **Agregar un proveedor de respaldo gratis** (sin tarjeta). La app ya los
+   soporta: cuando OpenRouter agota su cupo, sigue respondiendo con el otro.
+
+   | Variable | Dónde se obtiene | Modelo por defecto |
+   | --- | --- | --- |
+   | `GOOGLE_API_KEY` | <https://aistudio.google.com/apikey> | `gemini-2.5-flash` |
+   | `GROQ_API_KEY` | <https://console.groq.com/keys> | `llama-3.3-70b-versatile` |
+
+   Se agregan en Vercel igual que `OPENROUTER_API_KEY`. Si no existen, la app
+   funciona solo con OpenRouter, como hasta ahora.
 
 ---
 
@@ -57,6 +99,10 @@ de entorno con la API key.
 5. Pulsa **Deploy**. El primer build tarda 1–3 minutos.
 6. Cuando termine, abre la URL `*.vercel.app`. Cada `git push` a `main`
    vuelve a desplegar automáticamente.
+
+> Opcional: si quieres que la app siga respondiendo cuando OpenRouter agote su
+> cupo diario, agrega también `GOOGLE_API_KEY` y/o `GROQ_API_KEY` (ver sección
+> 2.1).
 
 > Si cambias una variable de entorno, entra a **Deployments → … →
 > Redeploy** para que la app la tome.
