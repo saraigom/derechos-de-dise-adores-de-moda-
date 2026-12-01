@@ -6,24 +6,73 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
 
-// Modelos gratuitos de OpenRouter, en orden de preferencia. Los modelos :free
-// comparten cupo y a veces devuelven 429 (saturado) o quedan sin texto, así que
-// se intentan uno por uno hasta obtener una respuesta válida.
-const FREE_MODELS = [
-  "dots-studio/dots-3-note-preview:free",
+// Modelos gratuitos de OpenRouter en orden de preferencia. Los modelos :free
+// comparten cupo y cambian con el tiempo, así que además de esta lista corta se
+// consulta el catálogo público para usar cualquier otro modelo gratuito vigente.
+const PREFERRED_FREE_MODELS = [
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
   "google/gemma-4-31b-it:free",
   "google/gemma-4-26b-a4b-it:free",
-  "xingchen-agi/xing4.0-29b-a4b:free",
-  "liquid/lfm-2.5-2.6b:free",
+  "nvidia/nemotron-3.5-lightning:free",
 ];
 
+const MAX_ATTEMPTS = 5;
 const MAX_QUESTION_LENGTH = 2000;
+const CATALOG_TTL_MS = 60 * 60 * 1000;
 
-function modelChain() {
+// Caché del catálogo de modelos gratuitos. Vive en el módulo, así que se
+// reutiliza entre peticiones mientras la función siga "caliente" en Vercel.
+let catalogCache = { at: 0, ids: [] };
+
+async function liveFreeModels() {
+  if (Date.now() - catalogCache.at < CATALOG_TTL_MS) {
+    return catalogCache.ids;
+  }
+
+  try {
+    const response = await fetch(OPENROUTER_MODELS_URL, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+
+    if (!response.ok) return catalogCache.ids;
+
+    const data = await response.json();
+    const ids = (data?.data || [])
+      .filter(
+        (model) =>
+          typeof model?.id === "string" &&
+          model.id.endsWith(":free") &&
+          !model.id.includes("toolcall"),
+      )
+      .sort(
+        (a, b) =>
+          (b?.context_length || 0) - (a?.context_length || 0),
+      )
+      .map((model) => model.id);
+
+    if (ids.length > 0) {
+      catalogCache = { at: Date.now(), ids };
+    }
+
+    return ids;
+  } catch {
+    return catalogCache.ids;
+  }
+}
+
+async function modelChain() {
   const preferred = (process.env.OPENROUTER_MODEL || "").trim();
-  if (!preferred) return FREE_MODELS;
-  return [preferred, ...FREE_MODELS.filter((model) => model !== preferred)];
+  const live = await liveFreeModels();
+
+  const chain = [preferred, ...PREFERRED_FREE_MODELS, ...live].filter(
+    (model) => typeof model === "string" && model.length > 0,
+  );
+
+  return [...new Set(chain)].slice(0, MAX_ATTEMPTS);
 }
 
 function uniqueSources(fragments) {
@@ -131,7 +180,7 @@ export async function POST(request) {
       let authFailed = false;
 
       try {
-        for (const model of modelChain()) {
+        for (const model of await modelChain()) {
           let upstream;
 
           try {
